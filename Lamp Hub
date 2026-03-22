@@ -1,0 +1,1145 @@
+-- Wave PVP | Tabs: Combat / Protection / Visual / Settings
+-- Float buttons: Lock, Auto Play, Drop  (only these 3)
+-- Auto-save every second | No keybind system
+
+repeat task.wait() until game:IsLoaded()
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService     = game:GetService("TweenService")
+local HttpService      = game:GetService("HttpService")
+local CoreGui          = game:GetService("CoreGui")
+local Lighting         = game:GetService("Lighting")
+local LocalPlayer      = Players.LocalPlayer
+
+local getconnections = getconnections or get_signal_cons or getconnects
+                       or (syn and syn.get_signal_cons)
+local isfile    = isfile    or (syn and syn.isfile)    or (getgenv and getgenv().isfile)
+local readfile  = readfile  or (syn and syn.readfile)  or (getgenv and getgenv().readfile)
+local writefile = writefile or (syn and syn.writefile) or (getgenv and getgenv().writefile)
+
+if CoreGui:FindFirstChild("WavePVPGui") then CoreGui["WavePVPGui"]:Destroy() end
+
+local isMobile   = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local vp         = workspace.CurrentCamera.ViewportSize
+local CONFIG_NAME = "WavePVPConfig"
+
+-- ════════════════════════════════════════
+--  STATE
+-- ════════════════════════════════════════
+local NORMAL_SPEED           = 60
+local CARRY_SPEED            = 30
+local boosterOn              = false
+local carryOn                = false
+local lastSpeedMode          = nil
+local antiRagdollEnabled     = false
+local galaxyEnabled          = false
+local hopsEnabled            = false
+local spinBotEnabled         = false
+local unwalkEnabled          = false
+local floatEnabled           = false
+local floatHeight            = 8
+local autoStealEnabled       = false
+local batAimbotToggled       = false
+local optimizerEnabled       = false
+local xrayEnabled            = false
+
+local STEAL_RADIUS           = 20
+local STEAL_DURATION         = 0.10
+local DEFAULT_GRAVITY        = 196.2
+local GALAXY_GRAVITY_PERCENT = 42
+local GALAXY_HOP_COOLDOWN    = 0.08
+local INF_JUMP_POWER         = 35
+local SPIN_SPEED             = 19
+local BAT_MOVE_SPEED         = 56.5
+local BAT_ENGAGE_RANGE       = 20
+local BAT_LOOP_TIME          = 0.3
+local BAT_LOOK_DISTANCE      = 50
+local originalJumpPower      = 50
+
+local AUTO_LEFT_WAYPOINTS = {
+    Vector3.new(-468.88,-7.00,97.71), Vector3.new(-491.61,-5.04,98.20),
+    Vector3.new(-472.12,-7.00,94.85), Vector3.new(-470.02,-7.00,22.15),
+    Vector3.new(-485.31,-4.84,22.50),
+}
+local AUTO_RIGHT_WAYPOINTS = {
+    Vector3.new(-469.69,-7.30,24.13), Vector3.new(-469.40,-7.30,96.76),
+    Vector3.new(-491.86,-5.29,96.39), Vector3.new(-471.14,-7.30,95.35),
+    Vector3.new(-470.44,-7.30,24.11),
+}
+local AUTO_FORWARD_SPEED = 60
+local AUTO_RETURN_SPEED  = 60
+local AUTO_ARRIVE_DIST   = 2.5
+local AUTO_FORWARD_LAST  = 3
+local autoLeftEnabled    = false
+local autoRightEnabled   = false
+local autoLeftConn       = nil
+local autoRightConn      = nil
+
+local isStealing, spaceHeld, forceJump = false, false, false
+local stealStartTime    = nil
+local StealData         = {}
+local autoStealConn     = nil
+local antiRagdollConn   = nil
+local floatConn         = nil
+local floatOriginalY    = nil
+local galaxyVectorForce = nil
+local galaxyAttachment  = nil
+local galaxyLastHop     = 0
+local spinBAV           = nil
+local originalTransp    = {}
+local lookConn_bat      = nil
+local att_bat, ao_bat   = nil, nil
+local lastEquipTick_bat = 0
+local lastUseTick_bat   = 0
+local savedAnimate      = nil
+local char, hum, hrp   = nil, nil, nil
+
+-- ════════════════════════════════════════
+--  SAVE / LOAD (auto-save every second)
+-- ════════════════════════════════════════
+local function saveConfig()
+    if not writefile then return end
+    pcall(function()
+        writefile(CONFIG_NAME..".json", HttpService:JSONEncode({
+            NORMAL_SPEED=NORMAL_SPEED, CARRY_SPEED=CARRY_SPEED,
+            STEAL_RADIUS=STEAL_RADIUS, STEAL_DURATION=STEAL_DURATION,
+            antiRagdollEnabled=antiRagdollEnabled,
+            spinBotEnabled=spinBotEnabled, SPIN_SPEED=SPIN_SPEED,
+            galaxyEnabled=galaxyEnabled, GALAXY_GRAVITY_PERCENT=GALAXY_GRAVITY_PERCENT,
+            optimizerEnabled=optimizerEnabled, floatHeight=floatHeight,
+            unwalkEnabled=unwalkEnabled,
+            AUTO_FORWARD_SPEED=AUTO_FORWARD_SPEED, AUTO_RETURN_SPEED=AUTO_RETURN_SPEED,
+        }))
+    end)
+end
+
+local function loadConfig()
+    if not isfile or not readfile then return end
+    local ok,r = pcall(function()
+        if isfile(CONFIG_NAME..".json") then return HttpService:JSONDecode(readfile(CONFIG_NAME..".json")) end
+    end)
+    if ok and r then
+        NORMAL_SPEED           = r.NORMAL_SPEED           or 60
+        CARRY_SPEED            = r.CARRY_SPEED            or 30
+        STEAL_RADIUS           = r.STEAL_RADIUS           or 20
+        STEAL_DURATION         = math.max(0.05,r.STEAL_DURATION or 0.10)
+        antiRagdollEnabled     = r.antiRagdollEnabled     or false
+        spinBotEnabled         = r.spinBotEnabled         or false
+        SPIN_SPEED             = r.SPIN_SPEED             or 19
+        galaxyEnabled          = r.galaxyEnabled          or false
+        GALAXY_GRAVITY_PERCENT = r.GALAXY_GRAVITY_PERCENT or 42
+        optimizerEnabled       = r.optimizerEnabled       or false
+        floatHeight            = r.floatHeight            or 8
+        unwalkEnabled          = r.unwalkEnabled          or false
+        AUTO_FORWARD_SPEED     = r.AUTO_FORWARD_SPEED     or 60
+        AUTO_RETURN_SPEED      = r.AUTO_RETURN_SPEED      or 60
+    end
+end
+
+loadConfig()
+
+task.spawn(function()
+    while true do task.wait(1); saveConfig() end
+end)
+
+-- ════════════════════════════════════════
+--  FEATURES  (1:1 from source)
+-- ════════════════════════════════════════
+
+local function cleanupSpinBot()
+    if spinBAV then spinBAV:Destroy(); spinBAV=nil end
+    local c=LocalPlayer.Character
+    if c then local r=c:FindFirstChild("HumanoidRootPart")
+        if r then for _,v in pairs(r:GetChildren()) do
+            if v.Name=="SpinBAV" and v:IsA("BodyAngularVelocity") then v:Destroy() end
+        end end
+    end
+end
+local function startSpinBot()
+    cleanupSpinBot(); local c=LocalPlayer.Character; if not c then return end
+    local root=c:FindFirstChild("HumanoidRootPart"); if not root then return end
+    spinBAV=Instance.new("BodyAngularVelocity"); spinBAV.Name="SpinBAV"
+    spinBAV.MaxTorque=Vector3.new(0,math.huge,0)
+    spinBAV.AngularVelocity=Vector3.new(0,SPIN_SPEED,0); spinBAV.Parent=root
+end
+local function stopSpinBot() cleanupSpinBot() end
+
+local function startUnwalk()
+    if not char then return end
+    local anim=char:FindFirstChild("Animate")
+    if anim then savedAnimate=anim:Clone(); anim.Disabled=true; task.wait(); anim:Destroy() end
+    local h2=char:FindFirstChildOfClass("Humanoid")
+    if h2 then for _,t in ipairs(h2:GetPlayingAnimationTracks()) do t:Stop() end end
+end
+local function stopUnwalk()
+    if savedAnimate and char then local na=savedAnimate:Clone(); na.Parent=char; na.Disabled=false end
+end
+
+-- BAT AIMBOT
+local function nearestPlayer_target()
+    if not hrp then return nil,math.huge end
+    local closest,minDist=nil,math.huge
+    for _,plr in ipairs(Players:GetPlayers()) do
+        if plr~=LocalPlayer and plr.Character then
+            local tH=plr.Character:FindFirstChild("HumanoidRootPart")
+            local tHum=plr.Character:FindFirstChildOfClass("Humanoid")
+            if tH and tHum and tHum.Health>0 then
+                local d=(tH.Position-hrp.Position).Magnitude
+                if d<minDist then minDist=d; closest=tH end
+            end
+        end
+    end
+    return closest,minDist
+end
+local function closestLookTarget()
+    if not hrp then return nil end
+    local nearest,shortest=nil,BAT_LOOK_DISTANCE
+    for _,plr in ipairs(Players:GetPlayers()) do
+        if plr~=LocalPlayer and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            local d=(hrp.Position-plr.Character.HumanoidRootPart.Position).Magnitude
+            if d<shortest then shortest=d; nearest=plr.Character.HumanoidRootPart end
+        end
+    end
+    return nearest
+end
+local function equipBat_target()
+    if not hum then return end
+    local bat=LocalPlayer.Backpack:FindFirstChild("Bat") or (char and char:FindFirstChild("Bat"))
+    if bat then hum:EquipTool(bat) end
+end
+local function startLookAt()
+    if not hrp or not hum then return end
+    hum.AutoRotate=false
+    att_bat=Instance.new("Attachment",hrp)
+    ao_bat=Instance.new("AlignOrientation")
+    ao_bat.Attachment0=att_bat; ao_bat.Mode=Enum.OrientationAlignmentMode.OneAttachment
+    ao_bat.MaxTorque=Vector3.new(math.huge,math.huge,math.huge)
+    ao_bat.Responsiveness=1000; ao_bat.RigidityEnabled=true; ao_bat.Parent=hrp
+    lookConn_bat=RunService.RenderStepped:Connect(function()
+        if not hrp or not ao_bat then return end
+        local t=closestLookTarget(); if not t then return end
+        ao_bat.CFrame=CFrame.lookAt(hrp.Position,Vector3.new(t.Position.X,hrp.Position.Y,t.Position.Z))
+    end)
+end
+local function stopLookAt()
+    if lookConn_bat then lookConn_bat:Disconnect(); lookConn_bat=nil end
+    if ao_bat  then ao_bat:Destroy();  ao_bat=nil  end
+    if att_bat then att_bat:Destroy(); att_bat=nil end
+    if hum then hum.AutoRotate=true end
+end
+local function stopBatAimbot()
+    batAimbotToggled=false; stopLookAt()
+    if hrp then hrp.AssemblyLinearVelocity=Vector3.zero end
+end
+local function startBatAimbot()
+    stopBatAimbot(); batAimbotToggled=true
+    if not char or not hrp or not hum then return end; startLookAt()
+end
+RunService.Heartbeat:Connect(function()
+    if not batAimbotToggled or not char or not hrp or not hum then return end
+    hrp.CanCollide=false
+    local target,dist=nearestPlayer_target(); if not target then return end
+    hrp.AssemblyLinearVelocity=(target.Position-hrp.Position).Unit*BAT_MOVE_SPEED
+    if dist<=BAT_ENGAGE_RANGE then
+        if tick()-lastEquipTick_bat>=BAT_LOOP_TIME then equipBat_target(); lastEquipTick_bat=tick() end
+        if tick()-lastUseTick_bat>=BAT_LOOP_TIME then
+            local bat=char:FindFirstChild("Bat"); if bat then bat:Activate() end
+            lastUseTick_bat=tick()
+        end
+    end
+end)
+
+-- ANTI RAGDOLL
+local noCollisionEnabled = false
+local noCollisionConn    = nil
+
+local function startNoCollision()
+    if noCollisionConn then return end
+    noCollisionConn = RunService.Heartbeat:Connect(function()
+        if not noCollisionEnabled then return end
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character then
+                for _, part in ipairs(plr.Character:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        part.CanCollide = false
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function stopNoCollision()
+    if noCollisionConn then noCollisionConn:Disconnect(); noCollisionConn = nil end
+end
+    if antiRagdollConn then return end
+    antiRagdollConn=RunService.Heartbeat:Connect(function()
+        if not antiRagdollEnabled then return end
+        local character=LocalPlayer.Character; if not character then return end
+        local humanoid=character:FindFirstChildOfClass("Humanoid")
+        local root=character:FindFirstChild("HumanoidRootPart")
+        if humanoid then
+            local st=humanoid:GetState()
+            if st==Enum.HumanoidStateType.Physics or st==Enum.HumanoidStateType.Ragdoll
+            or st==Enum.HumanoidStateType.FallingDown then
+                humanoid:ChangeState(Enum.HumanoidStateType.Running)
+                workspace.CurrentCamera.CameraSubject=humanoid
+                pcall(function()
+                    local PM=LocalPlayer.PlayerScripts:FindFirstChild("PlayerModule")
+                    if PM then local C=require(PM:FindFirstChild("ControlModule")); if C then C:Enable() end end
+                end)
+                if root then root.Velocity=Vector3.new(0,0,0); root.RotVelocity=Vector3.new(0,0,0) end
+            end
+        end
+        for _,obj in ipairs(character:GetDescendants()) do
+            pcall(function() if obj:IsA("Motor6D") and obj.Enabled==false then obj.Enabled=true end end)
+        end
+    end)
+end
+local function stopAntiRagdoll()
+    if antiRagdollConn then antiRagdollConn:Disconnect(); antiRagdollConn=nil end
+end
+
+-- GALAXY / INF JUMP
+local function setupGalaxyForce()
+    pcall(function()
+        if not hrp then return end
+        if galaxyVectorForce then galaxyVectorForce:Destroy() end
+        if galaxyAttachment  then galaxyAttachment:Destroy()  end
+        galaxyAttachment=Instance.new("Attachment"); galaxyAttachment.Parent=hrp
+        galaxyVectorForce=Instance.new("VectorForce")
+        galaxyVectorForce.Attachment0=galaxyAttachment; galaxyVectorForce.ApplyAtCenterOfMass=true
+        galaxyVectorForce.RelativeTo=Enum.ActuatorRelativeTo.World
+        galaxyVectorForce.Force=Vector3.new(0,0,0); galaxyVectorForce.Parent=hrp
+    end)
+end
+local function updateGalaxyForce()
+    if not galaxyEnabled or not galaxyVectorForce or not char then return end
+    pcall(function()
+        local mass=0
+        for _,p in ipairs(char:GetDescendants()) do if p:IsA("BasePart") then mass+=p:GetMass() end end
+        local targetG=DEFAULT_GRAVITY*(GALAXY_GRAVITY_PERCENT/100)
+        galaxyVectorForce.Force=Vector3.new(0,mass*(DEFAULT_GRAVITY-targetG)*0.95,0)
+    end)
+end
+local function adjustGalaxyJump()
+    if not hum then return end
+    if galaxyEnabled then
+        hum.JumpPower=originalJumpPower*math.sqrt((DEFAULT_GRAVITY*(GALAXY_GRAVITY_PERCENT/100))/DEFAULT_GRAVITY)
+    else hum.JumpPower=originalJumpPower end
+end
+local function doGalaxyHop()
+    if tick()-galaxyLastHop<GALAXY_HOP_COOLDOWN then return end
+    galaxyLastHop=tick(); if not hrp or not hum then return end
+    if hum.FloorMaterial==Enum.Material.Air then
+        hrp.AssemblyLinearVelocity=Vector3.new(hrp.AssemblyLinearVelocity.X,INF_JUMP_POWER,hrp.AssemblyLinearVelocity.Z)
+    end
+end
+local function startGalaxy()
+    task.spawn(function()
+        task.wait(2); galaxyEnabled=true; hopsEnabled=true
+        setupGalaxyForce(); adjustGalaxyJump(); spaceHeld=false; forceJump=false
+    end)
+end
+local function stopGalaxy()
+    galaxyEnabled=false; hopsEnabled=false
+    if galaxyVectorForce then galaxyVectorForce:Destroy(); galaxyVectorForce=nil end
+    if galaxyAttachment  then galaxyAttachment:Destroy();  galaxyAttachment=nil  end
+    adjustGalaxyJump()
+end
+
+-- FLOAT
+local function startFloat()
+    if not hrp or floatConn then return end
+    floatOriginalY=hrp.Position.Y; floatEnabled=true
+    hrp.AssemblyLinearVelocity=Vector3.new(hrp.AssemblyLinearVelocity.X,500,hrp.AssemblyLinearVelocity.Z)
+    floatConn=RunService.Heartbeat:Connect(function()
+        if not floatEnabled or not hrp then return end
+        local diff=(floatOriginalY+floatHeight)-hrp.Position.Y
+        hrp.AssemblyLinearVelocity=Vector3.new(
+            hrp.AssemblyLinearVelocity.X,
+            math.abs(diff)>0.1 and math.clamp(diff*25,-150,150) or 0,
+            hrp.AssemblyLinearVelocity.Z)
+    end)
+end
+local function stopFloat()
+    floatEnabled=false
+    if floatConn then floatConn:Disconnect(); floatConn=nil end
+    if hrp then
+        if galaxyVectorForce then galaxyVectorForce:Destroy(); galaxyVectorForce=nil end
+        if galaxyAttachment  then galaxyAttachment:Destroy();  galaxyAttachment=nil  end
+        hrp.AssemblyLinearVelocity=Vector3.new(hrp.AssemblyLinearVelocity.X,-500,hrp.AssemblyLinearVelocity.Z)
+        task.defer(function() if galaxyEnabled then setupGalaxyForce() end end)
+    end
+end
+
+-- AUTO LEFT / RIGHT  (source)
+local function stopAutoLeft()
+    autoLeftEnabled=false
+    if autoLeftConn then autoLeftConn:Disconnect(); autoLeftConn=nil end
+    if char and hrp then hrp.AssemblyLinearVelocity=Vector3.zero end
+end
+local function stopAutoRight()
+    autoRightEnabled=false
+    if autoRightConn then autoRightConn:Disconnect(); autoRightConn=nil end
+    if char and hrp then hrp.AssemblyLinearVelocity=Vector3.zero end
+end
+
+local function startAutoLeft()
+    if autoLeftConn then autoLeftConn:Disconnect(); autoLeftConn=nil end
+    local sequence={}
+    if hrp then
+        local closest,closestDist=1,math.huge
+        for i,wp in ipairs(AUTO_LEFT_WAYPOINTS) do
+            local d=(Vector3.new(wp.X,hrp.Position.Y,wp.Z)-hrp.Position).Magnitude
+            if d<closestDist then closestDist=d; closest=i end
+        end
+        if closest==#AUTO_LEFT_WAYPOINTS then closest=1 end
+        if closest==3 then sequence={3,2,3,4,5}
+        else for i=closest,#AUTO_LEFT_WAYPOINTS do table.insert(sequence,i) end end
+    else for i=1,#AUTO_LEFT_WAYPOINTS do table.insert(sequence,i) end end
+    local seqIndex=1
+    autoLeftConn=RunService.Heartbeat:Connect(function()
+        if not autoLeftEnabled or not char or not hrp or not hum then return end
+        if seqIndex>#sequence then stopAutoLeft(); return end
+        local wp=AUTO_LEFT_WAYPOINTS[sequence[seqIndex]]
+        local speed=(sequence[seqIndex]<=AUTO_FORWARD_LAST) and AUTO_FORWARD_SPEED or AUTO_RETURN_SPEED
+        local dir=Vector3.new(wp.X,hrp.Position.Y,wp.Z)-hrp.Position
+        if dir.Magnitude<AUTO_ARRIVE_DIST then seqIndex+=1; return end
+        local u=dir.Unit
+        hrp.AssemblyLinearVelocity=Vector3.new(u.X*speed,hrp.AssemblyLinearVelocity.Y,u.Z*speed)
+    end)
+end
+local function startAutoRight()
+    if autoRightConn then autoRightConn:Disconnect(); autoRightConn=nil end
+    local sequence={}
+    if hrp then
+        local closest,closestDist=1,math.huge
+        for i,wp in ipairs(AUTO_RIGHT_WAYPOINTS) do
+            local d=(Vector3.new(wp.X,hrp.Position.Y,wp.Z)-hrp.Position).Magnitude
+            if d<closestDist then closestDist=d; closest=i end
+        end
+        if closest==#AUTO_RIGHT_WAYPOINTS then closest=1 end
+        if closest==3 then sequence={3,2,3,4,5}
+        else for i=closest,#AUTO_RIGHT_WAYPOINTS do table.insert(sequence,i) end end
+    else for i=1,#AUTO_RIGHT_WAYPOINTS do table.insert(sequence,i) end end
+    local seqIndex=1
+    autoRightConn=RunService.Heartbeat:Connect(function()
+        if not autoRightEnabled or not char or not hrp or not hum then return end
+        if seqIndex>#sequence then stopAutoRight(); return end
+        local wp=AUTO_RIGHT_WAYPOINTS[sequence[seqIndex]]
+        local speed=(sequence[seqIndex]<=AUTO_FORWARD_LAST) and AUTO_FORWARD_SPEED or AUTO_RETURN_SPEED
+        local dir=Vector3.new(wp.X,hrp.Position.Y,wp.Z)-hrp.Position
+        if dir.Magnitude<AUTO_ARRIVE_DIST then seqIndex+=1; return end
+        local u=dir.Unit
+        hrp.AssemblyLinearVelocity=Vector3.new(u.X*speed,hrp.AssemblyLinearVelocity.Y,u.Z*speed)
+    end)
+end
+
+-- DROP BRAINROT
+local function startDropBrainrot()
+    if not hrp or not char then return end
+    local wasGalaxy=galaxyEnabled; local wasFloat=floatEnabled
+    if wasFloat  then stopFloat()  end
+    if wasGalaxy then stopGalaxy() end
+    hrp.AssemblyLinearVelocity=Vector3.new(hrp.AssemblyLinearVelocity.X,200,hrp.AssemblyLinearVelocity.Z)
+    task.delay(0.2,function()
+        if not hrp then return end
+        local slamConn; slamConn=RunService.Heartbeat:Connect(function()
+            if not hrp then slamConn:Disconnect(); return end
+            hrp.AssemblyLinearVelocity=Vector3.new(hrp.AssemblyLinearVelocity.X,-250,hrp.AssemblyLinearVelocity.Z)
+            if hum and hum.FloorMaterial~=Enum.Material.Air then
+                slamConn:Disconnect()
+                if wasGalaxy then startGalaxy() end
+                if wasFloat  then startFloat()  end
+            end
+        end)
+    end)
+end
+
+-- OPTIMIZER
+local function enableOptimizer()
+    if getgenv and getgenv().OPTIMIZER_ACTIVE then return end
+    if getgenv then getgenv().OPTIMIZER_ACTIVE=true end
+    pcall(function()
+        settings().Rendering.QualityLevel=Enum.QualityLevel.Level01
+        Lighting.GlobalShadows=false; Lighting.Brightness=2; Lighting.FogEnd=9e9; Lighting.FogStart=9e9
+        for _,fx in ipairs(Lighting:GetChildren()) do if fx:IsA("PostEffect") then fx.Enabled=false end end
+    end)
+    pcall(function()
+        for _,obj in ipairs(workspace:GetDescendants()) do pcall(function()
+            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+            or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then obj.Enabled=false; obj:Destroy()
+            elseif obj:IsA("SelectionBox") then obj:Destroy()
+            elseif obj:IsA("BasePart") then
+                obj.CastShadow=false; obj.Material=Enum.Material.Plastic
+                for _,ch in ipairs(obj:GetChildren()) do
+                    if ch:IsA("Decal") or ch:IsA("Texture") or ch:IsA("SurfaceAppearance") then ch:Destroy() end
+                end
+            elseif obj:IsA("Sky") then obj:Destroy() end
+        end) end
+    end)
+    xrayEnabled=true
+    pcall(function()
+        for _,obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj.Anchored
+            and (obj.Name:lower():find("base") or (obj.Parent and obj.Parent.Name:lower():find("base"))) then
+                originalTransp[obj]=obj.LocalTransparencyModifier; obj.LocalTransparencyModifier=0.88
+            end
+        end
+    end)
+    if hum then pcall(function() hum.WalkSpeed=24 end) end
+end
+local function disableOptimizer()
+    if getgenv then getgenv().OPTIMIZER_ACTIVE=false end
+    if xrayEnabled then
+        for part,val in pairs(originalTransp) do if part then part.LocalTransparencyModifier=val end end
+        originalTransp={}; xrayEnabled=false
+    end
+    if hum then pcall(function() hum.WalkSpeed=16 end) end
+end
+
+-- XRAY standalone
+local function enableXray()
+    xrayEnabled=true
+    pcall(function()
+        for _,obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj.Anchored
+            and (obj.Name:lower():find("base") or (obj.Parent and obj.Parent.Name:lower():find("base"))) then
+                originalTransp[obj]=obj.LocalTransparencyModifier; obj.LocalTransparencyModifier=0.88
+            end
+        end
+    end)
+end
+local function disableXray()
+    for part,val in pairs(originalTransp) do if part then part.LocalTransparencyModifier=val end end
+    originalTransp={}; xrayEnabled=false
+end
+
+-- STEAL
+local function isMyPlotByName(pn)
+    local plots=workspace:FindFirstChild("Plots"); if not plots then return false end
+    local plot=plots:FindFirstChild(pn); if not plot then return false end
+    local sign=plot:FindFirstChild("PlotSign"); if not sign then return false end
+    local yb=sign:FindFirstChild("YourBase")
+    return yb and yb:IsA("BillboardGui") and yb.Enabled==true
+end
+local function findNearestPrompt()
+    if not hrp then return nil end
+    local plots=workspace:FindFirstChild("Plots"); if not plots then return nil end
+    local np,nd,nn=nil,math.huge,nil
+    for _,plot in ipairs(plots:GetChildren()) do
+        if isMyPlotByName(plot.Name) then continue end
+        local podiums=plot:FindFirstChild("AnimalPodiums"); if not podiums then continue end
+        for _,pod in ipairs(podiums:GetChildren()) do
+            pcall(function()
+                local base=pod:FindFirstChild("Base"); local spawn=base and base:FindFirstChild("Spawn")
+                if spawn then
+                    local dist=(spawn.Position-hrp.Position).Magnitude
+                    if dist<nd and dist<=STEAL_RADIUS then
+                        local att=spawn:FindFirstChild("PromptAttachment")
+                        if att then for _,ch in ipairs(att:GetChildren()) do
+                            if ch:IsA("ProximityPrompt") then np,nd,nn=ch,dist,pod.Name; break end
+                        end end
+                    end
+                end
+            end)
+        end
+    end
+    return np,nd,nn
+end
+local function executeSteal(prompt,name)
+    if isStealing then return end
+    if not StealData[prompt] then
+        StealData[prompt]={hold={},trigger={},ready=true}
+        pcall(function()
+            if getconnections then
+                for _,c in ipairs(getconnections(prompt.PromptButtonHoldBegan)) do if c.Function then table.insert(StealData[prompt].hold,c.Function) end end
+                for _,c in ipairs(getconnections(prompt.Triggered)) do if c.Function then table.insert(StealData[prompt].trigger,c.Function) end end
+            end
+        end)
+    end
+    local data=StealData[prompt]; if not data.ready then return end
+    data.ready=false; isStealing=true; stealStartTime=tick()
+    task.spawn(function()
+        for _,f in ipairs(data.hold) do task.spawn(f) end
+        task.wait(STEAL_DURATION)
+        for _,f in ipairs(data.trigger) do task.spawn(f) end
+        data.ready=true; isStealing=false
+    end)
+end
+local function startAutoSteal()
+    if autoStealConn then return end
+    autoStealConn=RunService.Heartbeat:Connect(function()
+        if not autoStealEnabled or isStealing then return end
+        local p,_,n=findNearestPrompt(); if p then executeSteal(p,n) end
+    end)
+end
+local function stopAutoSteal()
+    if autoStealConn then autoStealConn:Disconnect(); autoStealConn=nil end; isStealing=false
+end
+
+-- MAIN HEARTBEAT
+RunService.Heartbeat:Connect(function()
+    if not char or not hum or not hrp then return end
+    if spinBotEnabled and spinBAV and char.Parent then spinBAV.AngularVelocity=Vector3.new(0,SPIN_SPEED,0) end
+    if (boosterOn or carryOn) and not batAimbotToggled and not autoLeftEnabled and not autoRightEnabled then
+        local md=hum.MoveDirection
+        if md.Magnitude>0.1 then
+            local speed
+            if boosterOn and carryOn then speed=(lastSpeedMode=="carry") and CARRY_SPEED or NORMAL_SPEED
+            elseif carryOn then speed=CARRY_SPEED
+            else speed=NORMAL_SPEED end
+            hrp.AssemblyLinearVelocity=Vector3.new(md.X*speed,hrp.AssemblyLinearVelocity.Y,md.Z*speed)
+        end
+    end
+    if galaxyEnabled then updateGalaxyForce(); if hopsEnabled and spaceHeld then doGalaxyHop() end end
+end)
+
+UserInputService.InputBegan:Connect(function(i,gpe)
+    if gpe and i.UserInputType==Enum.UserInputType.Keyboard then return end
+    if i.KeyCode==Enum.KeyCode.Space then spaceHeld=true end
+end)
+UserInputService.InputEnded:Connect(function(i)
+    if i.KeyCode==Enum.KeyCode.Space then spaceHeld=false end
+end)
+UserInputService.JumpRequest:Connect(function()
+    if not spaceHeld then forceJump=true; spaceHeld=true end
+end)
+
+local function setupChar(c)
+    char=c; hum=char:WaitForChild("Humanoid",5); hrp=char:WaitForChild("HumanoidRootPart",5)
+    task.wait(0.5); if not hum or not hrp then return end
+    if galaxyEnabled then
+        if galaxyVectorForce then pcall(function() galaxyVectorForce:Destroy() end); galaxyVectorForce=nil end
+        if galaxyAttachment  then pcall(function() galaxyAttachment:Destroy()  end); galaxyAttachment=nil  end
+        hopsEnabled=true; setupGalaxyForce(); adjustGalaxyJump()
+    end
+    if spinBotEnabled   then cleanupSpinBot(); startSpinBot() end
+    if batAimbotToggled then stopBatAimbot();  startBatAimbot() end
+    if floatEnabled     then if floatConn then floatConn:Disconnect(); floatConn=nil end; startFloat() end
+    if antiRagdollEnabled then startAntiRagdoll() end
+    if unwalkEnabled then startUnwalk() end
+    if optimizerEnabled then enableOptimizer() end
+    task.spawn(function()
+        task.wait(1); if hum and hum.JumpPower>0 then originalJumpPower=hum.JumpPower end
+    end)
+    if hum then
+        hum:GetPropertyChangedSignal("Jump"):Connect(function()
+            if forceJump and not hum.Jump then spaceHeld=false; forceJump=false end
+        end)
+    end
+end
+if LocalPlayer.Character then setupChar(LocalPlayer.Character) end
+LocalPlayer.CharacterAdded:Connect(function(c) task.wait(0.5); setupChar(c) end)
+
+-- ════════════════════════════════════════
+--  PALETTE
+-- ════════════════════════════════════════
+local CYAN      = Color3.fromRGB(0,   230, 255)
+local CYAN_DARK = Color3.fromRGB(0,   90,  120)
+local WHITE     = Color3.fromRGB(245, 245, 245)
+local BG        = Color3.fromRGB(8,   8,   10)
+local CARD      = Color3.fromRGB(20,  20,  24)
+local DIM       = Color3.fromRGB(65,  65,  75)
+local TAB_BG    = Color3.fromRGB(14,  14,  18)
+
+local FRAME_W = 270
+local ROW_H   = 42
+local ROW_GAP = 5
+local PAD     = 12
+local TITLE_H = 44
+local TAB_H   = 36
+local MAX_H   = isMobile and math.floor(vp.Y*0.78) or 680
+
+-- ════════════════════════════════════════
+--  SCREEN GUI
+-- ════════════════════════════════════════
+local screenGui=Instance.new("ScreenGui")
+screenGui.Name="WavePVPGui"; screenGui.ResetOnSpawn=false
+screenGui.ZIndexBehavior=Enum.ZIndexBehavior.Global
+screenGui.IgnoreGuiInset=true; screenGui.Parent=CoreGui
+
+-- ════════════════════════════════════════
+--  MAIN FRAME
+-- ════════════════════════════════════════
+local mainFrame=Instance.new("Frame")
+mainFrame.BackgroundColor3=BG; mainFrame.BorderSizePixel=0
+mainFrame.Active=true; mainFrame.ClipsDescendants=true
+mainFrame.ZIndex=5; mainFrame.Parent=screenGui
+Instance.new("UICorner",mainFrame).CornerRadius=UDim.new(0,18)
+
+local outerStroke=Instance.new("UIStroke")
+outerStroke.Thickness=2.5; outerStroke.Color=CYAN
+outerStroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border; outerStroke.Parent=mainFrame
+
+local strokeGrad=Instance.new("UIGradient")
+strokeGrad.Color=ColorSequence.new({
+    ColorSequenceKeypoint.new(0.00,Color3.fromRGB(0,245,255)),
+    ColorSequenceKeypoint.new(0.12,Color3.fromRGB(255,255,255)),
+    ColorSequenceKeypoint.new(0.25,Color3.fromRGB(0,50,70)),
+    ColorSequenceKeypoint.new(0.38,Color3.fromRGB(0,200,235)),
+    ColorSequenceKeypoint.new(0.50,Color3.fromRGB(255,255,255)),
+    ColorSequenceKeypoint.new(0.63,Color3.fromRGB(0,40,60)),
+    ColorSequenceKeypoint.new(0.76,Color3.fromRGB(0,225,255)),
+    ColorSequenceKeypoint.new(0.88,Color3.fromRGB(255,255,255)),
+    ColorSequenceKeypoint.new(1.00,Color3.fromRGB(0,245,255)),
+})
+strokeGrad.Transparency=NumberSequence.new({
+    NumberSequenceKeypoint.new(0.00,0.00),NumberSequenceKeypoint.new(0.12,0.00),
+    NumberSequenceKeypoint.new(0.25,0.55),NumberSequenceKeypoint.new(0.38,0.08),
+    NumberSequenceKeypoint.new(0.50,0.00),NumberSequenceKeypoint.new(0.63,0.55),
+    NumberSequenceKeypoint.new(0.76,0.04),NumberSequenceKeypoint.new(0.88,0.00),
+    NumberSequenceKeypoint.new(1.00,0.00),
+})
+strokeGrad.Parent=outerStroke
+task.spawn(function()
+    local rot=0
+    while mainFrame.Parent do task.wait(0.016); rot=(rot+1.6)%360; strokeGrad.Rotation=rot end
+end)
+
+-- TITLE
+local titleLabel=Instance.new("TextLabel")
+titleLabel.Size=UDim2.new(1,0,0,TITLE_H); titleLabel.Position=UDim2.new(0,0,0,0)
+titleLabel.BackgroundTransparency=1; titleLabel.Text="Wave PVP"
+titleLabel.TextColor3=WHITE; titleLabel.TextSize=16; titleLabel.Font=Enum.Font.GothamBold
+titleLabel.TextXAlignment=Enum.TextXAlignment.Center; titleLabel.ZIndex=12; titleLabel.Parent=mainFrame
+
+-- Divider under title
+local topDiv=Instance.new("Frame")
+topDiv.Size=UDim2.new(1,0,0,1); topDiv.Position=UDim2.new(0,0,0,TITLE_H)
+topDiv.BackgroundColor3=CYAN; topDiv.BackgroundTransparency=0.5
+topDiv.BorderSizePixel=0; topDiv.ZIndex=10; topDiv.Parent=mainFrame
+
+-- ════════════════════════════════════════
+--  TAB BAR
+-- ════════════════════════════════════════
+local TABS = {"Combat","Protection","Visual","Settings"}
+local activeTab = "Combat"
+local tabPages  = {}  -- tabName -> Frame
+local tabBtns   = {}  -- tabName -> TextButton
+
+local tabBar=Instance.new("Frame")
+tabBar.Size=UDim2.new(1,0,0,TAB_H); tabBar.Position=UDim2.new(0,0,0,TITLE_H+1)
+tabBar.BackgroundColor3=TAB_BG; tabBar.BorderSizePixel=0; tabBar.ZIndex=8; tabBar.Parent=mainFrame
+
+local tabLayout=Instance.new("UIListLayout",tabBar)
+tabLayout.FillDirection=Enum.FillDirection.Horizontal
+tabLayout.HorizontalAlignment=Enum.HorizontalAlignment.Center
+tabLayout.VerticalAlignment=Enum.VerticalAlignment.Center
+tabLayout.Padding=UDim.new(0,1)
+
+local tabDivider=Instance.new("Frame")
+tabDivider.Size=UDim2.new(1,0,0,1)
+tabDivider.Position=UDim2.new(0,0,0,TITLE_H+1+TAB_H)
+tabDivider.BackgroundColor3=CYAN; tabDivider.BackgroundTransparency=0.5
+tabDivider.BorderSizePixel=0; tabDivider.ZIndex=10; tabDivider.Parent=mainFrame
+
+local CONTENT_TOP = TITLE_H+1+TAB_H+1
+
+-- create tab pages (scrolling frames)
+for _,name in ipairs(TABS) do
+    local sf=Instance.new("ScrollingFrame")
+    sf.Position=UDim2.new(0,0,0,CONTENT_TOP)
+    sf.Size=UDim2.new(1,0,1,-CONTENT_TOP)
+    sf.BackgroundTransparency=1; sf.BorderSizePixel=0
+    sf.ScrollBarThickness=isMobile and 3 or 4
+    sf.ScrollBarImageColor3=CYAN; sf.ScrollBarImageTransparency=0.3
+    sf.CanvasSize=UDim2.new(0,0,0,0)
+    sf.ScrollingDirection=Enum.ScrollingDirection.Y
+    sf.ElasticBehavior=Enum.ElasticBehavior.Always
+    sf.ZIndex=6; sf.Visible=(name=="Combat"); sf.Parent=mainFrame
+    tabPages[name]=sf
+end
+
+-- create tab buttons
+local function switchTab(name)
+    activeTab=name
+    for _,n in ipairs(TABS) do
+        tabPages[n].Visible=(n==name)
+        local btn=tabBtns[n]
+        if n==name then
+            btn.TextColor3=WHITE; btn.BackgroundColor3=Color3.fromRGB(0,38,52)
+        else
+            btn.TextColor3=Color3.fromRGB(100,100,110); btn.BackgroundColor3=TAB_BG
+        end
+    end
+end
+
+for _,name in ipairs(TABS) do
+    local tabW=math.floor((FRAME_W-1)/#TABS)
+    local tb=Instance.new("TextButton",tabBar)
+    tb.Size=UDim2.new(0,tabW,1,0)
+    tb.BackgroundColor3=name=="Combat" and Color3.fromRGB(0,38,52) or TAB_BG
+    tb.BorderSizePixel=0; tb.Text=name
+    tb.TextColor3=name=="Combat" and WHITE or Color3.fromRGB(100,100,110)
+    tb.TextSize=11; tb.Font=Enum.Font.GothamBold
+    tb.AutoButtonColor=false; tb.ZIndex=9
+    tabBtns[name]=tb
+    tb.MouseButton1Click:Connect(function() switchTab(name) end)
+end
+
+-- ════════════════════════════════════════
+--  ROW BUILDERS  (generic, takes a page)
+-- ════════════════════════════════════════
+local pageCurY = {}
+for _,n in ipairs(TABS) do pageCurY[n]=8 end
+
+local function makeDiv(page)
+    local d=Instance.new("Frame")
+    d.Size=UDim2.new(1,0,0,1); d.Position=UDim2.new(0,0,0,pageCurY[page])
+    d.BackgroundColor3=CYAN; d.BackgroundTransparency=0.6
+    d.BorderSizePixel=0; d.ZIndex=10; d.Parent=tabPages[page]
+    pageCurY[page]+=8
+end
+
+local function makeInputRow(page, label, defaultVal, onChange)
+    local row=Instance.new("Frame")
+    row.Size=UDim2.new(1,0,0,ROW_H); row.Position=UDim2.new(0,0,0,pageCurY[page])
+    row.BackgroundTransparency=1; row.ZIndex=12; row.Parent=tabPages[page]
+
+    local lbl=Instance.new("TextLabel",row)
+    lbl.Size=UDim2.new(0.55,0,1,0); lbl.Position=UDim2.new(0,PAD,0,0)
+    lbl.BackgroundTransparency=1; lbl.Text=label..":"
+    lbl.TextColor3=WHITE; lbl.TextSize=12; lbl.Font=Enum.Font.GothamBold
+    lbl.TextXAlignment=Enum.TextXAlignment.Left; lbl.ZIndex=20
+
+    local boxBg=Instance.new("Frame",row)
+    boxBg.Size=UDim2.new(0,68,0,28); boxBg.Position=UDim2.new(1,-PAD-68,0.5,-14)
+    boxBg.BackgroundColor3=CYAN_DARK; boxBg.BorderSizePixel=0; boxBg.ZIndex=18
+    Instance.new("UICorner",boxBg).CornerRadius=UDim.new(0,7)
+    local bS=Instance.new("UIStroke",boxBg); bS.Thickness=1.5; bS.Color=CYAN
+
+    local box=Instance.new("TextBox",boxBg)
+    box.Size=UDim2.new(1,0,1,0); box.BackgroundTransparency=1
+    box.Text=tostring(defaultVal); box.TextColor3=WHITE; box.TextSize=12
+    box.Font=Enum.Font.GothamBold; box.TextXAlignment=Enum.TextXAlignment.Center
+    box.ClearTextOnFocus=false; box.ZIndex=25
+    box.FocusLost:Connect(function()
+        local n=tonumber(box.Text)
+        if n and n>0 then onChange(n); box.Text=tostring(n)
+        else box.Text=tostring(defaultVal) end
+    end)
+    pageCurY[page]+=ROW_H+ROW_GAP
+end
+
+local function makeToggle(page, label, onToggle, initState)
+    local btn=Instance.new("TextButton")
+    btn.Size=UDim2.new(1,-PAD*2,0,ROW_H); btn.Position=UDim2.new(0,PAD,0,pageCurY[page])
+    btn.BackgroundColor3=CARD; btn.BorderSizePixel=0
+    btn.Text=label..(initState and ": ON" or ": OFF")
+    btn.TextColor3=initState and WHITE or CYAN
+    btn.TextSize=13; btn.Font=Enum.Font.GothamBold
+    btn.AutoButtonColor=false; btn.ZIndex=15; btn.Parent=tabPages[page]
+    Instance.new("UICorner",btn).CornerRadius=UDim.new(0,10)
+    local bS=Instance.new("UIStroke",btn); bS.Thickness=1
+    bS.Color=initState and CYAN or Color3.fromRGB(40,40,46)
+    if initState then btn.BackgroundColor3=Color3.fromRGB(0,38,52) end
+
+    local active=initState or false
+    local function setActive(s)
+        active=s; btn.Text=label..(s and ": ON" or ": OFF"); btn.TextColor3=s and WHITE or CYAN
+        TweenService:Create(btn,TweenInfo.new(0.14),{BackgroundColor3=s and Color3.fromRGB(0,38,52) or CARD}):Play()
+        TweenService:Create(bS, TweenInfo.new(0.14),{Color=s and CYAN or Color3.fromRGB(40,40,46)}):Play()
+    end
+    btn.MouseButton1Click:Connect(function() active=not active; setActive(active); onToggle(active) end)
+    btn.MouseEnter:Connect(function() if not active then TweenService:Create(btn,TweenInfo.new(0.10),{BackgroundColor3=Color3.fromRGB(28,28,34)}):Play() end end)
+    btn.MouseLeave:Connect(function() if not active then TweenService:Create(btn,TweenInfo.new(0.12),{BackgroundColor3=CARD}):Play() end end)
+    pageCurY[page]+=ROW_H+ROW_GAP
+    return setActive
+end
+
+-- ════════════════════════════════════════
+--  COMBAT TAB
+-- ════════════════════════════════════════
+makeToggle("Combat","BOOSTER",function(s)
+    boosterOn=s; if s then lastSpeedMode="booster" elseif carryOn then lastSpeedMode="carry" end
+end, boosterOn)
+makeToggle("Combat","CARRY MODE",function(s)
+    carryOn=s; if s then lastSpeedMode="carry" elseif boosterOn then lastSpeedMode="booster" end
+end, carryOn)
+makeToggle("Combat","INSTA GRAB",function(s)
+    autoStealEnabled=s; if s then startAutoSteal() else stopAutoSteal() end
+end, autoStealEnabled)
+makeToggle("Combat","LOCK",function(s)
+    batAimbotToggled=s; if s then startBatAimbot() else stopBatAimbot() end
+end, batAimbotToggled)
+makeToggle("Combat","SPINBOT",function(s)
+    spinBotEnabled=s; if s then startSpinBot() else stopSpinBot() end
+end, spinBotEnabled)
+makeToggle("Combat","INF JUMP",function(s)
+    if s then startGalaxy() else stopGalaxy() end
+end, galaxyEnabled)
+
+-- ════════════════════════════════════════
+--  PROTECTION TAB
+-- ════════════════════════════════════════
+makeToggle("Protection","NO COLLISION",function(s)
+    noCollisionEnabled=s
+    if s then startNoCollision() else stopNoCollision() end
+end, noCollisionEnabled)
+makeToggle("Protection","ANTI RAGDOLL",function(s)
+    antiRagdollEnabled=s; if s then startAntiRagdoll() else stopAntiRagdoll() end
+end, antiRagdollEnabled)
+makeToggle("Protection","FLOAT",function(s)
+    if s then startFloat() else stopFloat() end
+end, floatEnabled)
+
+-- ════════════════════════════════════════
+--  VISUAL TAB
+-- ════════════════════════════════════════
+makeToggle("Visual","UNWALK",function(s)
+    unwalkEnabled=s; if s and char then startUnwalk() else stopUnwalk() end
+end, unwalkEnabled)
+makeToggle("Visual","XRAY",function(s)
+    if s then enableXray() else disableXray() end
+end, xrayEnabled)
+makeToggle("Visual","OPTIMIZER",function(s)
+    optimizerEnabled=s; if s then enableOptimizer() else disableOptimizer() end
+end, optimizerEnabled)
+
+-- ════════════════════════════════════════
+--  SETTINGS TAB
+-- ════════════════════════════════════════
+makeInputRow("Settings","BOOSTER SPD", NORMAL_SPEED, function(v) NORMAL_SPEED=v end)
+makeInputRow("Settings","CARRY SPD",   CARRY_SPEED,  function(v) CARRY_SPEED=v  end)
+makeDiv("Settings")
+-- Auto Play side selector
+local autoPlaySide = "LEFT"  -- "LEFT" or "RIGHT"
+
+local sideRow=Instance.new("Frame")
+sideRow.Size=UDim2.new(1,0,0,ROW_H); sideRow.Position=UDim2.new(0,0,0,pageCurY["Settings"])
+sideRow.BackgroundTransparency=1; sideRow.ZIndex=12; sideRow.Parent=tabPages["Settings"]
+
+local sideLbl=Instance.new("TextLabel",sideRow)
+sideLbl.Size=UDim2.new(0.45,0,1,0); sideLbl.Position=UDim2.new(0,PAD,0,0)
+sideLbl.BackgroundTransparency=1; sideLbl.Text="AUTO PLAY SIDE:"
+sideLbl.TextColor3=WHITE; sideLbl.TextSize=11; sideLbl.Font=Enum.Font.GothamBold
+sideLbl.TextXAlignment=Enum.TextXAlignment.Left; sideLbl.ZIndex=20
+
+local function makeSideBtn(label, xOff, side)
+    local b=Instance.new("TextButton",sideRow)
+    b.Size=UDim2.new(0,54,0,28); b.Position=UDim2.new(1,xOff,0.5,-14)
+    b.BackgroundColor3=(autoPlaySide==side) and Color3.fromRGB(0,38,52) or CARD
+    b.BorderSizePixel=0; b.Text=label
+    b.TextColor3=(autoPlaySide==side) and WHITE or CYAN
+    b.TextSize=11; b.Font=Enum.Font.GothamBold
+    b.AutoButtonColor=false; b.ZIndex=20
+    Instance.new("UICorner",b).CornerRadius=UDim.new(0,8)
+    local bS=Instance.new("UIStroke",b); bS.Thickness=1
+    bS.Color=(autoPlaySide==side) and CYAN or Color3.fromRGB(40,40,46)
+    return b, bS
+end
+
+local leftBtn, leftStroke  = makeSideBtn("LEFT",  -116, "LEFT")
+local rightBtn, rightStroke = makeSideBtn("RIGHT", -56,  "RIGHT")
+
+local function updateSideBtns()
+    leftBtn.TextColor3  = autoPlaySide=="LEFT"  and WHITE or CYAN
+    rightBtn.TextColor3 = autoPlaySide=="RIGHT" and WHITE or CYAN
+    TweenService:Create(leftBtn,   TweenInfo.new(0.14),{BackgroundColor3=autoPlaySide=="LEFT"  and Color3.fromRGB(0,38,52) or CARD}):Play()
+    TweenService:Create(rightBtn,  TweenInfo.new(0.14),{BackgroundColor3=autoPlaySide=="RIGHT" and Color3.fromRGB(0,38,52) or CARD}):Play()
+    TweenService:Create(leftStroke, TweenInfo.new(0.14),{Color=autoPlaySide=="LEFT"  and CYAN or Color3.fromRGB(40,40,46)}):Play()
+    TweenService:Create(rightStroke,TweenInfo.new(0.14),{Color=autoPlaySide=="RIGHT" and CYAN or Color3.fromRGB(40,40,46)}):Play()
+    if apSideLabel then apSideLabel.Text="Side: "..autoPlaySide end
+end
+
+leftBtn.MouseButton1Click:Connect(function()
+    autoPlaySide="LEFT"; updateSideBtns()
+end)
+rightBtn.MouseButton1Click:Connect(function()
+    autoPlaySide="RIGHT"; updateSideBtns()
+end)
+
+pageCurY["Settings"]+=ROW_H+ROW_GAP
+
+-- finalize canvas sizes
+for _,name in ipairs(TABS) do
+    tabPages[name].CanvasSize=UDim2.new(0,0,0,pageCurY[name]+8)
+end
+
+-- frame size
+local frameH=math.min(CONTENT_TOP+300, MAX_H)
+mainFrame.Size=UDim2.new(0,FRAME_W,0,frameH)
+mainFrame.Position=UDim2.new(0.5,-FRAME_W/2,0.5,-frameH/2)
+
+-- ════════════════════════════════════════
+--  AUTO PLAY  PANEL  (separate draggable UI)
+-- ════════════════════════════════════════
+local APW = 220
+local APH = 80
+local apSideLabel = nil  -- forward ref, assigned after AP panel built
+
+local apFrame=Instance.new("Frame",screenGui)
+apFrame.Size=UDim2.new(0,APW,0,APH)
+apFrame.Position=UDim2.new(0.5,-APW/2,0.5,-APH/2)
+apFrame.BackgroundColor3=BG; apFrame.BorderSizePixel=0
+apFrame.Active=true; apFrame.Visible=false; apFrame.ZIndex=40
+Instance.new("UICorner",apFrame).CornerRadius=UDim.new(0,16)
+
+local apStroke=Instance.new("UIStroke",apFrame)
+apStroke.Thickness=2; apStroke.Color=CYAN; apStroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
+local apSG=Instance.new("UIGradient",apStroke)
+apSG.Color=strokeGrad.Color; apSG.Transparency=strokeGrad.Transparency
+task.spawn(function()
+    while apFrame.Parent do task.wait(0.016)
+        apSG.Rotation=(apSG.Rotation+1.6)%360
+    end
+end)
+
+local apTitle=Instance.new("TextLabel",apFrame)
+apTitle.Size=UDim2.new(1,0,0,40); apTitle.BackgroundTransparency=1
+apTitle.Text="Auto Play"; apTitle.TextColor3=WHITE
+apTitle.TextSize=14; apTitle.Font=Enum.Font.GothamBold
+apTitle.TextXAlignment=Enum.TextXAlignment.Center; apTitle.ZIndex=42
+
+local apDiv=Instance.new("Frame",apFrame)
+apDiv.Size=UDim2.new(1,0,0,1); apDiv.Position=UDim2.new(0,0,0,40)
+apDiv.BackgroundColor3=CYAN; apDiv.BackgroundTransparency=0.5; apDiv.BorderSizePixel=0; apDiv.ZIndex=42
+
+-- side label showing current configured side
+apSideLabel=Instance.new("TextLabel",apFrame)
+apSideLabel.Size=UDim2.new(1,-24,0,20); apSideLabel.Position=UDim2.new(0,12,0,50)
+apSideLabel.BackgroundTransparency=1
+apSideLabel.Text="Side: LEFT"; apSideLabel.TextColor3=CYAN
+apSideLabel.TextSize=11; apSideLabel.Font=Enum.Font.GothamBold
+apSideLabel.TextXAlignment=Enum.TextXAlignment.Center; apSideLabel.ZIndex=42
+
+-- AP panel drag (title)
+local apDrag,apDragStart,apStartPos=false,nil,nil
+apTitle.InputBegan:Connect(function(i)
+    if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
+        apDrag=true; apDragStart=i.Position; apStartPos=apFrame.Position
+    end
+end)
+UserInputService.InputChanged:Connect(function(i)
+    if apDrag and (i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch) then
+        local d=i.Position-apDragStart
+        apFrame.Position=UDim2.new(apStartPos.X.Scale,apStartPos.X.Offset+d.X,apStartPos.Y.Scale,apStartPos.Y.Offset+d.Y)
+    end
+end)
+UserInputService.InputEnded:Connect(function(i)
+    if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then apDrag=false end
+end)
+
+-- ════════════════════════════════════════
+--  3 FLOAT BUTTONS  (Lock, Auto Play, Drop)
+-- ════════════════════════════════════════
+local FBTN_W=72; local FBTN_H=68
+local fbtnX=vp.X-FBTN_W-16
+
+local function makeFloatBtn(label, startY, onClick)
+    local btn=Instance.new("TextButton",screenGui)
+    btn.Size=UDim2.new(0,FBTN_W,0,FBTN_H); btn.Position=UDim2.new(0,fbtnX,0,startY)
+    btn.BackgroundColor3=BG; btn.BorderSizePixel=0; btn.Text=""
+    btn.AutoButtonColor=false; btn.Active=true; btn.Visible=true; btn.ZIndex=100
+    Instance.new("UICorner",btn).CornerRadius=UDim.new(0,14)
+    local bS=Instance.new("UIStroke",btn); bS.Thickness=1.8; bS.Color=CYAN; bS.Transparency=0.2
+
+    local l1=Instance.new("TextLabel",btn)
+    l1.Size=UDim2.new(1,-6,1,0); l1.Position=UDim2.new(0,3,0,0)
+    l1.BackgroundTransparency=1; l1.Text=label
+    l1.TextColor3=CYAN; l1.Font=Enum.Font.GothamBold; l1.TextSize=13
+    l1.TextXAlignment=Enum.TextXAlignment.Center; l1.ZIndex=105
+
+    local active=false
+    local function setActive(s)
+        active=s; l1.TextColor3=s and WHITE or CYAN
+        TweenService:Create(btn,TweenInfo.new(0.14),{BackgroundColor3=s and Color3.fromRGB(0,35,50) or BG}):Play()
+        TweenService:Create(bS, TweenInfo.new(0.14),{Color=s and WHITE or CYAN}):Play()
+    end
+
+    btn.MouseButton1Click:Connect(function()
+        active=not active; setActive(active); onClick(active)
+    end)
+
+    return {setActive=setActive, btn=btn}
+end
+
+local lockFBtn = makeFloatBtn("LOCK", 80, function(s)
+    batAimbotToggled=s; if s then startBatAimbot() else stopBatAimbot() end
+end)
+
+local apFBtn = makeFloatBtn("AUTO PLAY", 80+FBTN_H+10, function(s)
+    if s then
+        if autoPlaySide=="LEFT" then
+            autoLeftEnabled=true; autoRightEnabled=false; stopAutoRight(); startAutoLeft()
+        else
+            autoRightEnabled=true; autoLeftEnabled=false; stopAutoLeft(); startAutoRight()
+        end
+    else
+        autoLeftEnabled=false; autoRightEnabled=false
+        stopAutoLeft(); stopAutoRight()
+    end
+end)
+
+local dropFBtn = makeFloatBtn("DROP", 80+(FBTN_H+10)*2, function(s)
+    if s then
+        startDropBrainrot()
+        task.delay(0.8, function()
+            dropFBtn.setActive(false)
+        end)
+    end
+end)
+
+-- ════════════════════════════════════════
+--  WAVE TOGGLE BUTTON  (left side, opens/closes UI)
+--  UI is locked from dragging while open
+-- ════════════════════════════════════════
+local uiOpen = true
+mainFrame.Visible = true
+
+local waveBtn = Instance.new("TextButton", screenGui)
+waveBtn.Size     = UDim2.new(0, 64, 0, 64)
+waveBtn.Position = UDim2.new(0, 16, 0.5, -32)
+waveBtn.BackgroundColor3 = BG
+waveBtn.BorderSizePixel  = 0
+waveBtn.Text             = "WAVE"
+waveBtn.TextColor3       = CYAN
+waveBtn.TextSize         = 12
+waveBtn.Font             = Enum.Font.GothamBold
+waveBtn.AutoButtonColor  = false
+waveBtn.Active           = true
+waveBtn.ZIndex           = 200
+Instance.new("UICorner", waveBtn).CornerRadius = UDim.new(0, 14)
+
+local waveStroke = Instance.new("UIStroke", waveBtn)
+waveStroke.Thickness = 1.8; waveStroke.Color = CYAN; waveStroke.Transparency = 0.2
+
+-- pulse the stroke when closed so it's easy to find
+task.spawn(function()
+    local t = 0
+    while waveBtn.Parent do
+        task.wait(0.05); t += 0.05
+        if not uiOpen then
+            waveStroke.Transparency = 0.1 + math.abs(math.sin(t * 2)) * 0.6
+        else
+            waveStroke.Transparency = 0.2
+        end
+    end
+end)
+
+waveBtn.MouseButton1Click:Connect(function()
+    uiOpen = not uiOpen
+    mainFrame.Visible = uiOpen
+    -- tween waveBtn color to reflect state
+    TweenService:Create(waveBtn,   TweenInfo.new(0.15), {BackgroundColor3 = uiOpen and Color3.fromRGB(0,38,52) or BG}):Play()
+    TweenService:Create(waveStroke,TweenInfo.new(0.15), {Color = uiOpen and WHITE or CYAN}):Play()
+    waveBtn.TextColor3 = uiOpen and WHITE or CYAN
+end)
+
+-- UI is ALWAYS locked while open (no title drag)
+-- dragging is disabled entirely — position set at spawn only
+
+-- apply loaded states
+task.spawn(function()
+    task.wait(0.3)
+    if antiRagdollEnabled then startAntiRagdoll() end
+    if spinBotEnabled     then startSpinBot() end
+    if galaxyEnabled      then startGalaxy() end
+    if autoStealEnabled   then startAutoSteal() end
+    if optimizerEnabled   then enableOptimizer() end
+    if unwalkEnabled and char then startUnwalk() end
+end)
